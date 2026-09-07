@@ -69,7 +69,6 @@ class TelegramNotification implements Serializable {
         def env = steps.env();
 
         String repoSlug = RepoUtils.getRepoSlug()
-
         Secrets secrets = config.secrets
 
         String telegramChatIdCredentials = secrets.telegramChatId == UNKNOWN_ID ? repoSlug + "_TELEGRAM_CHAT_ID" : secrets.telegramChatId
@@ -77,20 +76,30 @@ class TelegramNotification implements Serializable {
 
         steps.withCredentials([
             steps.string(telegramBotTokenCredentials, 'TOKEN'),
-            steps.string(telegramChatIdCredentials, 'CHAT_ID')
+            steps.string(telegramChatIdCredentials, 'CHAT_ID'),
+            // Добавляем получение URL из секретов Jenkins
+            steps.string('N8N_WEBHOOK_URL', 'N8N_URL')
         ]) {
 
             def mapper = new ObjectMapper()
 
             def body = [
-                chat_id                 : env.CHAT_ID,
-                text                    : message,
-                disable_web_page_preview: true,
-                parse_mode              : 'MarkdownV2'
+                source      : "jenkins_pipeline",
+                bot_token   : env.TOKEN,
+                tg_method   : "sendMessage",
+                query_params: [:],
+                payload     : [
+                    chat_id                 : env.CHAT_ID,
+                    text                    : message,
+                    disable_web_page_preview: true,
+                    parse_mode              : 'MarkdownV2'
+                ]
             ]
 
             def bodyString = mapper.writeValueAsString(body)
-            String url = "https://api.telegram.org/bot${env.TOKEN}/sendMessage"
+            
+            // Используем переменную окружения с URL
+            String url = env.N8N_URL
 
             steps.echo(message)
             steps.echo(bodyString)
