@@ -1,5 +1,7 @@
 package ru.pulsar.jenkins.library.steps
 
+import com.cloudbees.groovy.cps.NonCPS
+import com.fasterxml.jackson.databind.ObjectMapper
 import hudson.FilePath
 import ru.pulsar.jenkins.library.IStepExecutor
 import ru.pulsar.jenkins.library.configuration.JobConfiguration
@@ -18,6 +20,7 @@ class Yaxunit implements Serializable, Coverable {
     public static final String COVERAGE_STASH_NAME = 'yaxunit-coverage'
     public static final String COVERAGE_STASH_PATH = 'build/out/yaxunit-coverage.xml'
     public static final String COVERAGE_PIDS_PATH = 'build/yaxunit-pids'
+    public static final String EFFECTIVE_YAXUNIT_CONFIG_PATH = 'build/yaxunit-config.json'
 
     Yaxunit(JobConfiguration config) {
         this.config = config
@@ -51,7 +54,14 @@ class Yaxunit implements Serializable, Coverable {
             def defaultYaxunitConfig = steps.libraryResource DEFAULT_YAXUNIT_CONFIGURATION_RESOURCE
             steps.writeFile(options.configPath, defaultYaxunitConfig, 'UTF-8')
         }
-        def yaxunitConfig = FileUtils.getFilePath("$env.WORKSPACE/$yaxunitConfigPath")
+
+        // YAxUnit разрешает относительные пути (reportPath, exitCode, logging.file) от текущего каталога
+        // процесса 1С, а он не всегда совпадает с каталогом сборки (например, %TEMP%\nodesrv).
+        // Передаем каталог сборки явно через workspacePath в копии конфига.
+        String workspaceRoot = FileUtils.getFilePath("$env.WORKSPACE").getRemote()
+        String yaxunitConfigText = steps.readFile(yaxunitConfigPath, 'UTF-8')
+        steps.writeFile(EFFECTIVE_YAXUNIT_CONFIG_PATH, withWorkspacePath(yaxunitConfigText, workspaceRoot), 'UTF-8')
+        def yaxunitConfig = FileUtils.getFilePath("$env.WORKSPACE/$EFFECTIVE_YAXUNIT_CONFIG_PATH")
 
         // Команда запуска тестов
         String runTestsCommand = "$vrunnerPath run --command RunUnitTests=$yaxunitConfig $ibConnection"
@@ -119,5 +129,15 @@ class Yaxunit implements Serializable, Coverable {
     @Override
     String getCoveragePidsPath() {
         return COVERAGE_PIDS_PATH
+    }
+
+    @NonCPS
+    static String withWorkspacePath(String configText, String workspacePath) {
+        ObjectMapper mapper = new ObjectMapper()
+        Map<String, Object> yaxunitConfig = mapper.readValue(configText.replaceFirst('^\uFEFF', ''), Map)
+        if (!yaxunitConfig.get('workspacePath')) {
+            yaxunitConfig.put('workspacePath', workspacePath)
+        }
+        return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(yaxunitConfig)
     }
 }
